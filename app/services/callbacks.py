@@ -14,6 +14,7 @@ from app.models import AnalysisRun, Result, Action, AIUsage, Notification, Requi
 from app.models.integration import Dispatch, Callback, ResultDetail
 from app.services.resources import uid
 from app.schemas.runs import Classification, Action as ActionSpec
+from app.schemas.internal import RunTracePayload
 from app.services.analysis import now
 
 
@@ -79,7 +80,14 @@ def execution(db, runid, authorization, body):
     terminal = run.status in {"completed", "failed", "cancelled"}
     if terminal:
         conflict("A terminal run cannot receive new execution events.")
-    if body.type == "requirement.completed":
+    if body.type == "run.log":
+        if run.status != "running":
+            conflict("Run diagnostic events are accepted only while a run is active.")
+        try:
+            RunTracePayload.model_validate(body.payload)
+        except ValidationError:
+            raise ServiceError("validation_error", "Run diagnostic event is invalid.", 422) from None
+    elif body.type == "requirement.completed":
         save_result(db, run, body.payload)
     else:
         status = {"job.running": "running", "job.finished": "completed", "job.failed": "failed", "job.cancelled": "cancelled"}[body.type]

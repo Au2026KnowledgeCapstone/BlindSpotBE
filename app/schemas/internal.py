@@ -16,10 +16,24 @@ class ExecutionEvent(Wire):
     job_id: Identifier
     attempt: int = Field(default=1, ge=1)
     sequence: int = Field(gt=0)
-    type: Literal["job.running", "job.finished", "job.failed", "job.cancelled", "requirement.completed"]
+    type: Literal["job.running", "job.finished", "job.failed", "job.cancelled", "requirement.completed", "run.log"]
     occurred_at: datetime
     schema_version: Literal[1] = 1
     payload: dict
+
+
+class RunTracePayload(Wire):
+    step: str = Field(min_length=1, max_length=80, pattern=r"^[a-z][a-z0-9_.-]*$")
+    status: Literal["started", "succeeded", "failed", "info"]
+    message: str = Field(min_length=1, max_length=300)
+    duration_ms: int | None = Field(default=None, ge=0, le=3_600_000)
+    requirement_index: int | None = Field(default=None, ge=1, le=10)
+    action_index: int | None = Field(default=None, ge=1, le=15)
+    action_type: str | None = Field(default=None, max_length=32)
+    host: str | None = Field(default=None, max_length=253)
+    endpoint: str | None = Field(default=None, max_length=120)
+    http_status: int | None = Field(default=None, ge=100, le=599)
+    error_type: str | None = Field(default=None, max_length=80)
 
 
 class Tokens(Wire):
