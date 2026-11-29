@@ -227,3 +227,34 @@ def test_private_storage_rejects_paths_and_logs_redact_download_grants(owned):
     with pytest.raises(ServiceError):
         store_for('document').present('../.env')
     assert 'secret-link-value' not in clean_text('GET /downloads/secret-link-value HTTP/1.1')
+
+
+def test_document_rejection_reports_the_reason_aiservice_gave(owned, monkeypatch):
+    """A rejection the uploader can act on must survive the hop through BE.
+
+    aiservice already writes these for the end user; BE used to replace every
+    one of them with a single opaque sentence, so an over-length document set
+    was indistinguishable from an unreadable one."""
+    reason = 'Combined document text is 123,092 characters; the limit is 150,000.'
+    install_transport(monkeypatch, lambda request: httpx.Response(413, json={'detail': reason}))
+    response = owned.client.post(f'/projects/{owned.context.project_id}/imports',
+                                 files=files(), headers={'Idempotency-Key': 'upload-reason'})
+    assert response.status_code == 413, response.text
+    assert response.json()['error'] == {'code': 'ai_document_rejected', 'message': reason}
+
+
+@pytest.mark.parametrize('payload,key', [
+    ({'detail': [{'type': 'missing', 'loc': ['body', 'documents'], 'msg': 'Field required'}]}, 'upload-list'),
+    ({'detail': 'x' * 400}, 'upload-long'),
+    ({'detail': 'contains a \x00 control character'}, 'upload-control'),
+    ({'unexpected': 'shape'}, 'upload-shape'),
+])
+def test_unusable_rejection_detail_falls_back_to_the_generic_message(owned, monkeypatch, payload, key):
+    """Only a plain bounded sentence is forwarded; anything else is not put in
+    front of a user unvetted."""
+    install_transport(monkeypatch, lambda request: httpx.Response(422, json=payload))
+    response = owned.client.post(f'/projects/{owned.context.project_id}/imports',
+                                 files=files(), headers={'Idempotency-Key': key})
+    assert response.status_code == 422, response.text
+    assert response.json()['error']['message'] == (
+        'aiservice could not safely read or validate the submitted document set.')

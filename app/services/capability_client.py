@@ -1,8 +1,44 @@
 """Authenticated, bounded HTTP adapter. Never calls a model or browser in BE."""
+import json
+
 import httpx
 from pydantic import ValidationError
 from app.core.config import get_settings
 from app.core.errors import ServiceError
+
+GENERIC_REJECTION = "aiservice could not safely read or validate the submitted document set."
+MAX_DETAIL_BYTES = 4096
+MAX_DETAIL_CHARS = 300
+
+
+async def _rejection_detail(response):
+    """aiservice's own reason for refusing a document set, when it is usable.
+
+    aiservice answers rejections with {"detail": "<sentence>"}, already written
+    for the uploader ("Combined document text is 123,092 characters; the limit
+    is 150,000."). Forwarding it is the difference between a user knowing to
+    trim a document and seeing an opaque failure. Anything that is not a plain
+    bounded sentence -- a validation-error list, an empty body, control
+    characters -- falls back to the generic message rather than putting
+    unvetted text in front of a user.
+    """
+    try:
+        body = bytearray()
+        async for chunk in response.aiter_bytes():
+            body.extend(chunk)
+            if len(body) > MAX_DETAIL_BYTES:
+                return GENERIC_REJECTION
+        detail = json.loads(bytes(body)).get("detail")
+    except (httpx.HTTPError, ValueError, AttributeError):
+        return GENERIC_REJECTION
+    if not isinstance(detail, str):
+        return GENERIC_REJECTION
+    detail = " ".join(detail.split())
+    if not detail or len(detail) > MAX_DETAIL_CHARS:
+        return GENERIC_REJECTION
+    if any(ord(character) < 32 or ord(character) == 127 for character in detail):
+        return GENERIC_REJECTION
+    return detail
 
 
 async def call(request, path, body, schema):
@@ -18,7 +54,7 @@ async def call(request, path, body, schema):
                 if response.status_code in {404, 405, 501}:
                     raise ServiceError("ai_capability_unavailable", "The deployed aiservice does not provide this capability. Deploy the matching capability branch.", 503)
                 if response.status_code in {400, 413, 415, 422}:
-                    raise ServiceError("ai_document_rejected", "aiservice could not safely read or validate the submitted document set.", response.status_code)
+                    raise ServiceError("ai_document_rejected", await _rejection_detail(response), response.status_code)
                 if response.status_code == 409:
                     raise ServiceError("ai_request_conflict", "AI request ID was reused with different input.", 409)
                 if response.status_code != 200:
