@@ -13,7 +13,12 @@ from app.core.config import get_settings
 
 _context: ContextVar[dict] = ContextVar("request_log_context", default={})
 
-FIELDS = {"request_id", "method", "route", "status_code", "duration_ms", "error_type"}
+FIELDS = {
+    "request_id", "method", "route", "status_code", "duration_ms", "error_type",
+    # Dispatch worker. It has no request to correlate on, so the run and job ids
+    # are the only way to follow one delivery across its attempts.
+    "run_id", "job_id", "attempt", "dispatch_status", "upstream_status",
+}
 
 
 def bind_context(**values) -> object:
@@ -26,6 +31,7 @@ def current_context() -> dict:
 
 def clean_text(value) -> str:
     text = str(value)
+    text = re.sub(r"(?i)(?:/|%2f)auth(?:/|%2f)callback(?:/|%2f)[^\s\"'<>]+", "/auth/callback/[redacted]", text)
     text = re.sub(r"(/downloads/)[A-Za-z0-9_=\-]+", r"\1[redacted]", text)
     # Authorization headers and bearer tokens.
     text = re.sub(r"(?i)\bBearer\s+[^\s,;'\"}]+", "Bearer [redacted]", text)
