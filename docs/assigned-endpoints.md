@@ -60,7 +60,7 @@ checks ownership again. Files are attachments, have nosniff/sandbox headers,
 and are not exposed as executable app HTML. Download grants are redacted in
 structured request logs.
 
-POST imports as multipart fields `brd`, `srs`, and optional `design_spec`; the
+POST imports as multipart fields with required `brd` and optional `srs` and `design_spec`; the
 whole set is limited to 10 MiB. Send a stable `Idempotency-Key` for retries.
 Original files and pending import metadata are committed before extraction;
 retrying the same key resumes the same operation and cannot create duplicate

@@ -5772,13 +5772,20 @@
             "type": "string",
             "contentMediaType": "application/octet-stream",
             "title": "Brd",
-            "description": "Business requirements document."
+            "description": "Product requirements document."
           },
           "srs": {
-            "type": "string",
-            "contentMediaType": "application/octet-stream",
+            "anyOf": [
+              {
+                "type": "string",
+                "contentMediaType": "application/octet-stream"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Srs",
-            "description": "Software requirements specification."
+            "description": "Optional software requirements specification."
           },
           "design_spec": {
             "anyOf": [
@@ -5796,8 +5803,7 @@
         },
         "type": "object",
         "required": [
-          "brd",
-          "srs"
+          "brd"
         ],
         "title": "Body_create_import_projects__pid__imports_post"
       },
