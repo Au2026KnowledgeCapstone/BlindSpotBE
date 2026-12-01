@@ -304,8 +304,8 @@ def approve_requirement(db: Db, context: ProjectAccess, rid: str, body: Approval
 )
 async def create_import(
     context: ProjectAccess, db: Db, request: Request,
-    brd: Annotated[UploadFile, File(description="Business requirements document.")],
-    srs: Annotated[UploadFile, File(description="Software requirements specification.")],
+    brd: Annotated[UploadFile, File(description="Product requirements document.")],
+    srs: Annotated[UploadFile | None, File(description="Optional software requirements specification.")] = None,
     design_spec: Annotated[UploadFile | None, File(description="Optional design specification.")] = None,
 ) -> ImportResult:
     return await imports.create_import(db, context, request, brd, srs, design_spec)
