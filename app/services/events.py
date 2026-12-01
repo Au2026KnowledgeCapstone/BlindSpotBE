@@ -8,6 +8,30 @@ from app.core.deps import _resolve
 from app.core.errors import ServiceError
 from app.models.integration import Callback
 from app.services.analysis import get_run
+from app.schemas.runs import RunTraceLog, RunTraceLogs
+
+
+def logs(db, context, eid, runid) -> RunTraceLogs:
+    run = get_run(db, context, eid, runid)
+    rows = db.scalars(
+        select(Callback)
+        .where(Callback.run_id == run.id, Callback.kind == "execution")
+        .order_by(Callback.position)
+        .limit(1000)
+    ).all()
+    items = []
+    for row in rows:
+        event = row.payload
+        if event.get("type") != "run.log":
+            continue
+        payload = event.get("payload", {})
+        items.append(RunTraceLog(
+            id=row.position,
+            sequence=event["sequence"],
+            occurred_at=event["occurred_at"],
+            **payload,
+        ))
+    return RunTraceLogs(items=items)
 
 
 def stream(db, context, eid, runid, request):

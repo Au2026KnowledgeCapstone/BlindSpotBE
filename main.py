@@ -57,7 +57,7 @@ from app.schemas.requirements import (
     RequirementCreate,
     RequirementUpdate,
 )
-from app.schemas.runs import Result, Run, RunCreate, RunUsage
+from app.schemas.runs import Result, Run, RunCreate, RunUsage, RunTraceLogs
 from app.services import resources, analysis, callbacks, dashboard, events, imports, private_storage, verification
 from app.services.workspace_routes import router as workspace_router
 from app.services.auth import (
@@ -480,6 +480,16 @@ def get_result(db: Db, context: ProjectAccess, eid: str, runid: str, resid: str)
 )
 def stream_run_events(db: Db, context: ProjectAccess, eid: str, runid: str, request: Request):
     return events.stream(db, context, eid, runid, request)
+
+
+@app.get(
+    "/projects/{pid}/environments/{eid}/runs/{runid}/logs",
+    tags=["Analysis"],
+    summary="Get saved run execution logs",
+    response_model=RunTraceLogs,
+)
+def run_logs(db: Db, context: ProjectAccess, eid: str, runid: str) -> RunTraceLogs:
+    return events.logs(db, context, eid, runid)
 
 
 @app.get(

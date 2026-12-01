@@ -139,13 +139,19 @@ async def cancel_run(db, context, eid, runid, request):
         return {"status": run.status}
     if run.cancel_requested:
         return {"status": "cancellation_requested"}
-    if dispatch.status == "pending" and dispatch.attempts == 0:
-        dispatch.status = "cancelled"
-        run.status, run.completed_at, run.cancel_requested = "cancelled", now(), False
-        db.commit()
-        return {"status": "cancelled"}
-    # A pending retry or in-flight lease could still deliver the job. Wait for
-    # a confirmed intake acknowledgment before asking aiservice to cancel it.
+    if dispatch.status == "pending":
+        # A queued retry with no active lease has not been acknowledged by the
+        # worker and can be cancelled directly, regardless of prior attempts.
+        if dispatch.lease_until is None or dispatch.lease_until <= now():
+            dispatch.status = "cancelled"
+            dispatch.lease_until = dispatch.lease_token = None
+            run.status, run.completed_at, run.cancel_requested = "cancelled", now(), False
+            db.commit()
+            return {"status": "cancelled"}
+        # An active dispatcher lease may be delivering the job right now.
+        raise ServiceError("dispatch_unsettled", "Dispatch is still settling. Retry cancellation shortly.", 409)
+    # Wait for a confirmed intake acknowledgment before asking aiservice to
+    # cancel a job that may already be running.
     if dispatch.status != "accepted":
         raise ServiceError("dispatch_unsettled", "Dispatch is still settling. Retry cancellation shortly.", 409)
     job_id = dispatch.job_id
