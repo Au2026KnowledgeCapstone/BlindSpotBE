@@ -1,5 +1,6 @@
 """Authenticated, bounded HTTP adapter. Never calls a model or browser in BE."""
 import httpx
+import json
 from pydantic import ValidationError
 from app.core.config import get_settings
 from app.core.errors import ServiceError
@@ -56,3 +57,40 @@ async def cancel_job(request, job_id):
         return data['status']
     except (httpx.HTTPError, ValueError):
         raise ServiceError('ai_unavailable', 'AI service cancellation failed.', 503) from None
+
+
+async def discovery_request(request, method, path, body=None, *, expected_status=200):
+    """Call AIS's asynchronous discovery API, which has a different response contract from imports."""
+    config = get_settings()
+    if not config.ai_service_url or not config.ai_service_token:
+        raise ServiceError("ai_unavailable", "AI service is not configured.", 503)
+    try:
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(config.capability_timeout_seconds, connect=10),
+            transport=getattr(request.app.state, "ai_transport", None),
+            follow_redirects=False,
+            trust_env=False,
+        ) as client:
+            async with client.stream(
+                method,
+                config.ai_service_url.rstrip("/") + path,
+                headers={"Authorization": "Bearer " + config.ai_service_token},
+                json=body,
+            ) as response:
+                if response.status_code != expected_status:
+                    if response.status_code in {400, 413, 415, 422}:
+                        raise ServiceError("ai_request_rejected", "AIS could not validate the discovery request.", response.status_code)
+                    raise ServiceError("ai_unavailable", "AIS discovery is unavailable.", 503)
+                content = bytearray()
+                async for chunk in response.aiter_bytes():
+                    content.extend(chunk)
+                    if len(content) > 4_000_000:
+                        raise ServiceError("invalid_ai_response", "AIS discovery response exceeds the size limit.", 502)
+        result = json.loads(content)
+        if not isinstance(result, dict):
+            raise ValueError("AIS discovery response must be an object")
+        return result
+    except ServiceError:
+        raise
+    except (httpx.HTTPError, ValueError, TypeError):
+        raise ServiceError("ai_unavailable", "AIS discovery failed or returned an invalid response.", 503) from None

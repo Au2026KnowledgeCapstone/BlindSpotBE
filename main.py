@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, File, Query, Request, Response, UploadFile
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse, Response as RawResponse
 from sqlalchemy import text
 
 from app.core.auth import (
@@ -37,6 +37,7 @@ from app.schemas.auth import (
 )
 from app.schemas.common import Acknowledged, ErrorResponse, Page
 from app.schemas.environments import Environment, EnvironmentCreate, EnvironmentUpdate
+from app.schemas.discoveries import DiscoveryCreate, DiscoveryOut
 from app.schemas.identity import (
     Dashboard,
     Invitation,
@@ -58,7 +59,7 @@ from app.schemas.requirements import (
     RequirementUpdate,
 )
 from app.schemas.runs import Result, Run, RunCreate, RunUsage, RunTraceLogs
-from app.services import resources, analysis, callbacks, dashboard, events, imports, private_storage, verification
+from app.services import resources, analysis, callbacks, dashboard, events, imports, private_storage, verification, discovery
 from app.services.workspace_routes import router as workspace_router
 from app.services.auth import (
     complete_pkce_callback,
@@ -89,6 +90,7 @@ TAGS = [
     {"name": "Requirements", "description": "What the product should do, and who approved it."},
     {"name": "Imports", "description": "Extracting requirements from uploaded documents."},
     {"name": "Environments", "description": "Where an application lives, and how to log in."},
+    {"name": "Discovery", "description": "Explore an environment and save a revision-specific application map."},
     {"name": "Analysis", "description": "Runs, their per-requirement results, and cost."},
     {"name": "Evidence", "description": "Screenshots and captured page content."},
     {"name": "Internal", "description": "Called by aiservice only. Never by the frontend."},
@@ -390,6 +392,48 @@ def update_environment(db: Db, context: ProjectManage, eid: str, body: Environme
 )
 async def verify_environment(db: Db, context: ProjectManage, eid: str, request: Request) -> Acknowledged:
     return await verification.verify(db, context, eid, request)
+
+
+@app.post(
+    "/projects/{pid}/environments/{eid}/discoveries",
+    tags=["Discovery"], summary="Start application discovery", status_code=202,
+    response_model=DiscoveryOut,
+)
+async def start_environment_discovery(
+    db: Db, context: ProjectManage, eid: str, request: Request, response: Response,
+    options: DiscoveryCreate = DiscoveryCreate(),
+) -> DiscoveryOut:
+    response.headers["Cache-Control"] = "no-store"
+    return await discovery.start(db, context, eid, request, options)
+
+
+@app.get(
+    "/projects/{pid}/environments/{eid}/discoveries/{discovery_id}",
+    tags=["Discovery"], summary="Get discovery progress and the saved map", response_model=DiscoveryOut,
+)
+async def get_environment_discovery(db: Db, context: ProjectAccess, eid: str, discovery_id: str, request: Request, response: Response) -> DiscoveryOut:
+    response.headers["Cache-Control"] = "no-store"
+    return await discovery.get(db, context, eid, discovery_id, request)
+
+
+@app.post(
+    "/projects/{pid}/environments/{eid}/discoveries/{discovery_id}/cancel",
+    tags=["Discovery"], summary="Cancel application discovery", response_model=DiscoveryOut,
+)
+async def cancel_environment_discovery(db: Db, context: ProjectManage, eid: str, discovery_id: str, request: Request, response: Response) -> DiscoveryOut:
+    response.headers["Cache-Control"] = "no-store"
+    return await discovery.cancel(db, context, eid, discovery_id, request)
+
+
+@app.get(
+    "/projects/{pid}/environments/{eid}/discoveries/{discovery_id}/evidence/{evidence_id}",
+    tags=["Discovery"], summary="Download a discovery screenshot",
+)
+def get_discovery_evidence(db: Db, context: ProjectAccess, eid: str, discovery_id: str, evidence_id: str) -> RawResponse:
+    data, media_type = discovery.get_evidence(db, context, eid, discovery_id, evidence_id)
+    return RawResponse(data, media_type=media_type, headers={
+        "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox",
+    })
 
 
 # ---------------------------------------------------------------------------
