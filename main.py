@@ -96,7 +96,7 @@ TAGS = [
 
 app = FastAPI(
     title="BlindSpot Backend",
-    version="0.1.0",
+    version="0.2.0",
     description=DESCRIPTION,
     openapi_tags=TAGS,
     responses={
