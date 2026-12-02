@@ -137,6 +137,27 @@ work. Cancellation after a dispatch attempt still returns an explicit conflict
 because the executor has no remote cancellation endpoint. This is not one of
 the 17 SRINIVAS assignments.
 
+## Environment discovery
+
+On the matching aiservice discovery branch, project admins start discovery at
+`POST /projects/{pid}/environments/{eid}/discoveries`. The backend decrypts the
+saved environment credentials for that request, sends them to AIS, and does
+not save them in the discovery record. Poll
+`GET /projects/{pid}/environments/{eid}/discoveries/{discovery_id}` for progress
+and the finished map; `POST .../{discovery_id}/cancel` cancels it. Project
+members can read status and private screenshot evidence; only admins can start
+or cancel discovery.
+
+The backend stores maps and screenshots in its own database/private evidence
+storage, tagged with the environment revision. Editing an environment makes
+older maps stale. New runs automatically include the latest finished map only
+when its revision matches the current environment; AIS also checks the target
+origin and revision before using it. If no matching map exists, the normal
+requirement-scoped discovery path remains in effect. The frontend must poll the
+status route while discovery is queued or running so the backend can retrieve
+and persist the completed AIS result. Apply the backend Alembic migration and
+deploy an AIS build with `/v1/discoveries` before enabling this flow.
+
 ## Verification
 
 Use a **disposable** local database ending in `_integration`. Never use a shared

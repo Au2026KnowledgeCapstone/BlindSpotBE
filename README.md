@@ -76,8 +76,9 @@ not inferable from the code:
   access** and **public access prevention enforced**, in the same region as
   the services.
 - BE's service account: `roles/storage.objectAdmin` on the **documents**
-  bucket, `roles/storage.objectViewer` on the **evidence** bucket. BE only
-  ever reads evidence; aiservice is the one that writes it.
+  bucket, and `roles/storage.objectCreator` plus `roles/storage.objectViewer`
+  on the **evidence** bucket. BE persists discovery screenshots and serves
+  private evidence downloads.
 - aiservice's service account: `roles/storage.objectCreator` on the
   **evidence** bucket, and nothing else — it never reads, deletes, or touches
   documents.

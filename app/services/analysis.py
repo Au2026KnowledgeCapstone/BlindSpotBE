@@ -11,7 +11,7 @@ from sqlalchemy import select, func
 from app.core.config import get_settings
 from app.core.errors import ServiceError
 from app.core.urls import target_url
-from app.models import AnalysisRun, Project, Environment, Requirement, Result, AIUsage, Action, Evidence
+from app.models import AnalysisRun, Project, Environment, EnvironmentDiscovery, Requirement, Result, AIUsage, Action, Evidence
 from app.models.integration import Dispatch, ResultDetail
 from app.services.resources import uid, scoped, criteria, credential_cipher, paginate
 
@@ -81,9 +81,19 @@ def create_run(db, context, eid, body, idempotency_key=None):
             raise
         except Exception:
             raise ServiceError("unavailable", "Environment credentials could not be decrypted.", 503) from None
+    application_map = db.scalar(select(EnvironmentDiscovery.application_map).where(
+        EnvironmentDiscovery.project_id == environment.project_id,
+        EnvironmentDiscovery.environment_id == environment.id,
+        EnvironmentDiscovery.revision == environment.revision,
+        EnvironmentDiscovery.status == "finished",
+        EnvironmentDiscovery.application_map.is_not(None),
+    ).order_by(EnvironmentDiscovery.completed_at.desc(), EnvironmentDiscovery.created_at.desc()).limit(1))
     envelope = {"job_id": job, "run_id": str(run.id), "engine": run.engine,
                 "target_url": validate_url(environment.base_url), "credentials": credentials,
-                "requirements": snapshots, "callback_base_url": settings.ai_callback_base_url.rstrip('/'),
+                "requirements": snapshots, "environment_id": str(environment.id),
+                "environment_revision": environment.revision,
+                "application_map": application_map,
+                "callback_base_url": settings.ai_callback_base_url.rstrip('/'),
                 "callback_token": token}
     validate_url(envelope["callback_base_url"])
     db.add(Dispatch(id=uuid4(), run_id=run.id, job_id=job, encrypted_envelope=encryption.encrypt(
