@@ -8,13 +8,16 @@ import re
 import sys
 import time
 import uuid
+import sentry_sdk
+from sentry_sdk import logger as sentry_logger
+from sentry_sdk.traces import get_current_span
 
 from app.core.config import get_settings
 
 _context: ContextVar[dict] = ContextVar("request_log_context", default={})
 
 FIELDS = {
-    "request_id", "method", "route", "status_code", "duration_ms", "error_type",
+    "request_id", "trace_id", "span_id", "method", "route", "status_code", "duration_ms", "error_type",
     # Dispatch worker. It has no request to correlate on, so the run and job ids
     # are the only way to follow one delivery across its attempts.
     "run_id", "job_id", "attempt", "dispatch_status", "upstream_status",
@@ -131,7 +134,15 @@ class RequestIdMiddleware:
                 message = {**message, "headers": headers}
             await send(message)
 
-        token = bind_context(request_id=request_id)
+        span = get_current_span()
+        # An unsampled request gets a NoOpStreamedSpan whose trace/span ids are
+        # minted lazily and never reach Sentry. At the default 0.1 sample rate
+        # that would stamp ~90% of log lines with ids no trace search can
+        # resolve, so only correlate when the trace is actually exported.
+        sampled = bool(span and span.sampled)
+        trace = {"trace_id": span.trace_id, "span_id": span.span_id} if sampled else {}
+        sentry_sdk.get_isolation_scope().set_tag("request_id", request_id)
+        token = bind_context(request_id=request_id, **trace)
         try:
             try:
                 await self.app(scope, receive, send_wrapper)
@@ -139,14 +150,17 @@ class RequestIdMiddleware:
                 logger.exception("Unhandled request failure", extra={"method": scope["method"]})
                 raise
             finally:
+                metadata = {
+                    "method": scope["method"],
+                    "route": getattr(scope.get("route"), "path", "unmatched"),
+                    "status_code": status,
+                    "duration_ms": round((time.monotonic() - started) * 1000, 2),
+                }
+                if sampled:
+                    sentry_logger.info("Request completed", attributes={**current_context(), **metadata})
                 logger.info(
                     "Request completed",
-                    extra={
-                        "method": scope["method"],
-                        "route": scope.get("path"),
-                        "status_code": status,
-                        "duration_ms": round((time.monotonic() - started) * 1000, 2),
-                    },
+                    extra=metadata,
                 )
         finally:
             _context.reset(token)
