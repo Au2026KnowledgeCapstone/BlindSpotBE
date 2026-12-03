@@ -103,3 +103,24 @@ class RunUsage(BaseModel):
     cost_status: str = Field(examples=["pending", "final", "unknown"])
     input_tokens: int | None = None
     output_tokens: int | None = None
+
+
+class RunTraceLog(BaseModel):
+    id: int
+    sequence: int
+    occurred_at: datetime
+    step: str
+    status: Literal["started", "succeeded", "failed", "info"]
+    message: str
+    duration_ms: int | None = None
+    requirement_index: int | None = None
+    action_index: int | None = None
+    action_type: str | None = None
+    host: str | None = None
+    endpoint: str | None = None
+    http_status: int | None = None
+    error_type: str | None = None
+
+
+class RunTraceLogs(BaseModel):
+    items: list[RunTraceLog]

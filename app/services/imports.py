@@ -28,7 +28,7 @@ def get_import(db, context, iid):
             "requirements": [requirement_out(db, r) for r in requirements], "warnings": row.warnings}
 
 
-async def create_import(db, context, request, brd, srs, design_spec=None):
+async def create_import(db, context, request, brd, srs=None, design_spec=None):
     # Validate configured storage/signing before asking a model to do paid work.
     store = store_for("document")
     signer()

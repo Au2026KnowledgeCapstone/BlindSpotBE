@@ -6,10 +6,11 @@ from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, File, Query, Request, Response, UploadFile
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse, Response as RawResponse
 from sqlalchemy import text
 
 from app.core.auth import (
+    VerifiedRecovery,
     csrf_guard,
     current_auth_user,
     email_destination,
@@ -27,15 +28,18 @@ from app.core.supabase_auth import supabase_request
 from app.schemas.auth import (
     AuthResult,
     Credentials,
+    EmailRequest,
     EmptyRequest,
     Message,
     PasswordUpdate,
     ResetRequest,
     SignupCredentials,
+    SignupResult,
     User,
 )
 from app.schemas.common import Acknowledged, ErrorResponse, Page
 from app.schemas.environments import Environment, EnvironmentCreate, EnvironmentUpdate
+from app.schemas.discoveries import DiscoveryCreate, DiscoveryOut
 from app.schemas.identity import (
     Dashboard,
     Invitation,
@@ -56,14 +60,15 @@ from app.schemas.requirements import (
     RequirementCreate,
     RequirementUpdate,
 )
-from app.schemas.runs import Result, Run, RunCreate, RunUsage
-from app.services import resources, analysis, callbacks, dashboard, events, imports, private_storage, verification
+from app.schemas.runs import Result, Run, RunCreate, RunUsage, RunTraceLogs
+from app.services import resources, analysis, callbacks, dashboard, events, imports, private_storage, verification, discovery
 from app.services.workspace_routes import router as workspace_router
 from app.services.auth import (
     complete_pkce_callback,
     logout_session,
     refresh_session,
     request_password_reset,
+    resend_confirmation,
     signup_session,
     update_password,
 )
@@ -91,6 +96,7 @@ TAGS = [
     {"name": "Requirements", "description": "What the product should do, and who approved it."},
     {"name": "Imports", "description": "Extracting requirements from uploaded documents."},
     {"name": "Environments", "description": "Where an application lives, and how to log in."},
+    {"name": "Discovery", "description": "Explore an environment and save a revision-specific application map."},
     {"name": "Analysis", "description": "Runs, their per-requirement results, and cost."},
     {"name": "Evidence", "description": "Screenshots and captured page content."},
     {"name": "Internal", "description": "Called by aiservice only. Never by the frontend."},
@@ -98,7 +104,7 @@ TAGS = [
 
 app = FastAPI(
     title="BlindSpot Backend",
-    version="0.1.0",
+    version="0.2.0",
     description=DESCRIPTION,
     openapi_tags=TAGS,
     responses={
@@ -144,9 +150,14 @@ def liveness(db: Db) -> dict:
 # ---------------------------------------------------------------------------
 
 
-@app.post("/auth/signup", response_model=AuthResult, tags=["Auth"], dependencies=[Depends(csrf_guard)])
-async def signup(credentials: SignupCredentials, request: Request, response: Response) -> AuthResult:
+@app.post("/auth/signup", response_model=SignupResult, tags=["Auth"], dependencies=[Depends(csrf_guard)])
+async def signup(credentials: SignupCredentials, request: Request, response: Response) -> SignupResult:
     return await signup_session(request, response, credentials)
+
+
+@app.post("/auth/confirmation/resend", response_model=Message, tags=["Auth"], dependencies=[Depends(csrf_guard)])
+async def confirmation_resend(payload: EmailRequest, request: Request, response: Response) -> Message:
+    return await resend_confirmation(request, response, payload)
 
 
 @app.post("/auth/login", response_model=AuthResult, tags=["Auth"], dependencies=[Depends(csrf_guard)])
@@ -183,13 +194,17 @@ async def logout(payload: EmptyRequest, request: Request, response: Response) ->
 async def pkce_callback(purpose: Literal["signup", "recovery"], transaction_id: str, request: Request):
     destination = email_destination(request, "email" if purpose == "signup" else "recovery")
     response = RedirectResponse(destination, status_code=303)
-    await complete_pkce_callback(request, response, purpose, transaction_id)
+    outcome = await complete_pkce_callback(request, response, purpose, transaction_id)
+    if purpose == "signup":
+        response.headers["location"] = f"{destination}?confirmation={outcome}"
+    elif outcome != "confirmed":
+        response.headers["location"] = f"{destination}?recovery={outcome}"
     return response
 
 
 @app.get("/auth/recovery", response_model=User, tags=["Auth"])
-async def recovery_status(user: User = Depends(recovery_user)) -> User:
-    return user
+async def recovery_status(recovery: VerifiedRecovery = Depends(recovery_user)) -> User:
+    return recovery.user
 
 
 @app.post(
@@ -201,9 +216,9 @@ async def password_reset_request(payload: ResetRequest, request: Request, respon
 
 @app.post("/auth/password/update", response_model=Message, tags=["Auth"], dependencies=[Depends(csrf_guard)])
 async def password_update(
-    payload: PasswordUpdate, request: Request, response: Response, user: User = Depends(recovery_user)
+    payload: PasswordUpdate, request: Request, response: Response, recovery: VerifiedRecovery = Depends(recovery_user)
 ) -> Message:
-    return Message(message=await update_password(request, response, payload))
+    return Message(message=await update_password(request, response, payload, recovery))
 
 
 # Identity and project routes are implemented in app/services/workspace_routes.py.
@@ -310,8 +325,8 @@ def approve_requirement(db: Db, context: ProjectAccess, rid: str, body: Approval
 )
 async def create_import(
     context: ProjectAccess, db: Db, request: Request,
-    brd: Annotated[UploadFile, File(description="Business requirements document.")],
-    srs: Annotated[UploadFile, File(description="Software requirements specification.")],
+    brd: Annotated[UploadFile, File(description="Product requirements document.")],
+    srs: Annotated[UploadFile | None, File(description="Optional software requirements specification.")] = None,
     design_spec: Annotated[UploadFile | None, File(description="Optional design specification.")] = None,
 ) -> ImportResult:
     return await imports.create_import(db, context, request, brd, srs, design_spec)
@@ -383,6 +398,48 @@ def update_environment(db: Db, context: ProjectManage, eid: str, body: Environme
 )
 async def verify_environment(db: Db, context: ProjectManage, eid: str, request: Request) -> Acknowledged:
     return await verification.verify(db, context, eid, request)
+
+
+@app.post(
+    "/projects/{pid}/environments/{eid}/discoveries",
+    tags=["Discovery"], summary="Start application discovery", status_code=202,
+    response_model=DiscoveryOut,
+)
+async def start_environment_discovery(
+    db: Db, context: ProjectManage, eid: str, request: Request, response: Response,
+    options: DiscoveryCreate = DiscoveryCreate(),
+) -> DiscoveryOut:
+    response.headers["Cache-Control"] = "no-store"
+    return await discovery.start(db, context, eid, request, options)
+
+
+@app.get(
+    "/projects/{pid}/environments/{eid}/discoveries/{discovery_id}",
+    tags=["Discovery"], summary="Get discovery progress and the saved map", response_model=DiscoveryOut,
+)
+async def get_environment_discovery(db: Db, context: ProjectAccess, eid: str, discovery_id: str, request: Request, response: Response) -> DiscoveryOut:
+    response.headers["Cache-Control"] = "no-store"
+    return await discovery.get(db, context, eid, discovery_id, request)
+
+
+@app.post(
+    "/projects/{pid}/environments/{eid}/discoveries/{discovery_id}/cancel",
+    tags=["Discovery"], summary="Cancel application discovery", response_model=DiscoveryOut,
+)
+async def cancel_environment_discovery(db: Db, context: ProjectManage, eid: str, discovery_id: str, request: Request, response: Response) -> DiscoveryOut:
+    response.headers["Cache-Control"] = "no-store"
+    return await discovery.cancel(db, context, eid, discovery_id, request)
+
+
+@app.get(
+    "/projects/{pid}/environments/{eid}/discoveries/{discovery_id}/evidence/{evidence_id}",
+    tags=["Discovery"], summary="Download a discovery screenshot",
+)
+def get_discovery_evidence(db: Db, context: ProjectAccess, eid: str, discovery_id: str, evidence_id: str) -> RawResponse:
+    data, media_type = discovery.get_evidence(db, context, eid, discovery_id, evidence_id)
+    return RawResponse(data, media_type=media_type, headers={
+        "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox",
+    })
 
 
 # ---------------------------------------------------------------------------
@@ -473,6 +530,16 @@ def get_result(db: Db, context: ProjectAccess, eid: str, runid: str, resid: str)
 )
 def stream_run_events(db: Db, context: ProjectAccess, eid: str, runid: str, request: Request):
     return events.stream(db, context, eid, runid, request)
+
+
+@app.get(
+    "/projects/{pid}/environments/{eid}/runs/{runid}/logs",
+    tags=["Analysis"],
+    summary="Get saved run execution logs",
+    response_model=RunTraceLogs,
+)
+def run_logs(db: Db, context: ProjectAccess, eid: str, runid: str) -> RunTraceLogs:
+    return events.logs(db, context, eid, runid)
 
 
 @app.get(
