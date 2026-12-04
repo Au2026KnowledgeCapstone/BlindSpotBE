@@ -8,6 +8,9 @@ dependencies = [
   "pydantic>=2.13,<3", "python-dotenv", "httpx", "cryptography",
   "sentry-sdk>=2.75,<3", "python-multipart>=0.0.9", "email-validator>=2,<3",
   "google-cloud-storage>=3.17,<4",
+  # Live view relay. Pinned to the line the relay was verified against: the
+  # asyncio client's additional_headers/proxy keywords are not in every 14.x.
+  "websockets>=17,<18",
 ]
 
 [project.optional-dependencies]

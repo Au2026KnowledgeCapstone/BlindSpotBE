@@ -4,7 +4,7 @@ Public product routes are declared in this file and app/services/.
 """
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, File, Query, Request, Response, UploadFile
+from fastapi import Depends, FastAPI, File, Query, Request, Response, UploadFile, WebSocket
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse, Response as RawResponse
 from sqlalchemy import text
@@ -61,7 +61,7 @@ from app.schemas.requirements import (
     RequirementUpdate,
 )
 from app.schemas.runs import Result, Run, RunCreate, RunUsage, RunTraceLogs
-from app.services import resources, analysis, callbacks, dashboard, events, imports, private_storage, verification, discovery
+from app.services import resources, analysis, callbacks, dashboard, events, imports, private_storage, verification, discovery, live_view
 from app.services.workspace_routes import router as workspace_router
 from app.services.auth import (
     complete_pkce_callback,
@@ -530,6 +530,12 @@ def get_result(db: Db, context: ProjectAccess, eid: str, runid: str, resid: str)
 )
 def stream_run_events(db: Db, context: ProjectAccess, eid: str, runid: str, request: Request):
     return events.stream(db, context, eid, runid, request)
+
+
+@app.websocket("/projects/{pid}/environments/{eid}/runs/{runid}/live")
+async def live_run_view(websocket: WebSocket, pid: str, eid: str, runid: str):
+    """Authenticate a project member, then relay the owning AI worker's live frames."""
+    await live_view.relay(websocket, pid, eid, runid)
 
 
 @app.get(
