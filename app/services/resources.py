@@ -43,10 +43,14 @@ def requirement_out(db, row):
     latest = db.execute(select(Result, AnalysisRun).join(AnalysisRun, Result.analysis_run_id == AnalysisRun.id).where(
         Result.requirement_id == row.id, AnalysisRun.completed_at.is_not(None)).order_by(
         AnalysisRun.completed_at.desc(), AnalysisRun.id.desc()).limit(1)).first()
+    return _requirement_out(row, criteria(db, row), latest)
+
+
+def _requirement_out(row, criterion_rows, latest):
     return {"id": str(row.id), "project_id": str(row.project_id), "title": row.title,
             "description": row.description, "category": row.category, "priority": row.priority,
             "approval_status": row.approval_status, "source": row.source,
-            "acceptance_criteria": [{"id": str(c.id), "text": c.text, "position": c.position} for c in criteria(db, row)],
+            "acceptance_criteria": [{"id": str(c.id), "text": c.text, "position": c.position} for c in criterion_rows],
             "created_at": row.created_at, "updated_at": row.updated_at,
             "latest_result": {"run_id": str(latest[1].id), "verdict": latest[0].verdict,
                               "completed_at": latest[1].completed_at} if latest else None}
@@ -66,7 +70,27 @@ def list_requirements(db, context, page, q=None, **filters):
         except ValueError:
             pass
         query = query.where(or_(*predicates))
-    return paginate(db, query, Requirement, page, lambda row: requirement_out(db, row))
+    if page.cursor:
+        query = query.where(Requirement.id > uid(page.cursor))
+    rows = db.scalars(query.order_by(Requirement.id).limit(page.limit + 1)).all()
+    visible = rows[:page.limit]
+    if not visible:
+        return {"items": [], "next_cursor": None}
+    ids = [row.id for row in visible]
+    criterion_rows = db.scalars(select(AcceptanceCriterion).where(
+        AcceptanceCriterion.requirement_id.in_(ids)).order_by(
+        AcceptanceCriterion.requirement_id, AcceptanceCriterion.position, AcceptanceCriterion.id)).all()
+    by_requirement = {identifier: [] for identifier in ids}
+    for criterion in criterion_rows:
+        by_requirement[criterion.requirement_id].append(criterion)
+    latest_rows = db.execute(select(Result, AnalysisRun).join(AnalysisRun, Result.analysis_run_id == AnalysisRun.id).where(
+        Result.requirement_id.in_(ids), AnalysisRun.completed_at.is_not(None)).order_by(
+        AnalysisRun.completed_at.desc(), AnalysisRun.id.desc())).all()
+    latest = {}
+    for result, run in latest_rows:
+        latest.setdefault(result.requirement_id, (result, run))
+    return {"items": [_requirement_out(row, by_requirement[row.id], latest.get(row.id)) for row in visible],
+            "next_cursor": str(visible[-1].id) if len(rows) > page.limit else None}
 
 
 def reconcile(db, row, values):
