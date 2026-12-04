@@ -6,9 +6,11 @@ dependencies = [
   "fastapi>=0.115,<1", "uvicorn[standard]>=0.34,<1",
   "sqlalchemy>=2,<3", "psycopg2-binary", "alembic",
   "pydantic>=2.13,<3", "python-dotenv", "httpx", "cryptography",
-  "python-multipart>=0.0.9", "email-validator>=2,<3", "websockets>=14,<16",
   "sentry-sdk>=2.75,<3", "python-multipart>=0.0.9", "email-validator>=2,<3",
   "google-cloud-storage>=3.17,<4",
+  # Live view relay. Pinned to the line the relay was verified against: the
+  # asyncio client's additional_headers/proxy keywords are not in every 14.x.
+  "websockets>=17,<18",
 ]
 
 [project.optional-dependencies]

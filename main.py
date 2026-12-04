@@ -7,8 +7,7 @@ from typing import Annotated, Literal
 from fastapi import Depends, FastAPI, File, Query, Request, Response, UploadFile, WebSocket
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse, Response as RawResponse
-from sqlalchemy import select, text
-from starlette.requests import Request as StarletteRequest
+from sqlalchemy import text
 
 from app.core.auth import (
     VerifiedRecovery,
@@ -20,12 +19,9 @@ from app.core.auth import (
     set_session,
 )
 from app.core import auth_pkce as pkce
-from app.core.auth import AuthenticatedUser
-from app.core.deps import CurrentUser, Db, Paged, ProjectAccess, ProjectManage, _resolve
-from app.core.db import SessionLocal
+from app.core.deps import CurrentUser, Db, Paged, ProjectAccess, ProjectManage
 from app.core.errors import ServiceError, register_exception_handlers, validation_error_handler
 from app.core.observability import RequestIdMiddleware, configure_logging
-from app.models.integration import Dispatch
 from app.core.telemetry import configure_telemetry
 from app.core.config import get_settings
 from app.core.supabase_auth import supabase_request
@@ -65,9 +61,8 @@ from app.schemas.requirements import (
     RequirementUpdate,
 )
 from app.schemas.runs import Result, Run, RunCreate, RunUsage, RunTraceLogs
-from app.services import resources, analysis, callbacks, dashboard, events, imports, private_storage, verification, discovery
+from app.services import resources, analysis, callbacks, dashboard, events, imports, private_storage, verification, discovery, live_view
 from app.services.workspace_routes import router as workspace_router
-from app.services.analysis import cipher as dispatch_cipher
 from app.services.auth import (
     complete_pkce_callback,
     logout_session,
@@ -540,72 +535,7 @@ def stream_run_events(db: Db, context: ProjectAccess, eid: str, runid: str, requ
 @app.websocket("/projects/{pid}/environments/{eid}/runs/{runid}/live")
 async def live_run_view(websocket: WebSocket, pid: str, eid: str, runid: str):
     """Authenticate a project member, then relay the owning AI worker's live frames."""
-    if websocket.headers.get("origin") not in websocket.app.state.auth_settings.trusted_origins:
-        await websocket.close(code=4403, reason="Origin not allowed")
-        return
-    # Session verification is written against Request, which asserts an "http"
-    # scope. Present the handshake as the GET it already was rather than
-    # duplicating the Supabase check for websockets.
-    scope = dict(websocket.scope)
-    scope["type"] = "http"
-    scope["method"] = "GET"
-    scope["scheme"] = "https" if websocket.scope.get("scheme") == "wss" else "http"
-    try:
-        identity = await current_auth_user(StarletteRequest(scope))
-        user = AuthenticatedUser(user_id=str(identity.id), email=identity.email or "")
-    except Exception:
-        await websocket.close(code=4401, reason="Authentication required")
-        return
-
-    affinity_cookie = None
-    with SessionLocal() as db:
-        try:
-            context = _resolve(db, pid, user)
-            run = analysis.get_run(db, context, eid, runid)
-            dispatch = db.scalar(select(Dispatch).where(Dispatch.run_id == run.id))
-            if run.status != "running" or dispatch is None or dispatch.status != "accepted":
-                await websocket.accept()
-                await websocket.send_json({"type": "state", "state": "finished"})
-                await websocket.close(code=1000)
-                return
-            if dispatch.live_affinity_cookie:
-                affinity_cookie = dispatch_cipher().decrypt(
-                    dispatch.live_affinity_cookie.encode()
-                ).decode()
-        except ServiceError as exc:
-            await websocket.close(code=4404 if exc.status_code == 404 else 4403, reason="Run not available")
-            return
-
-    from urllib.parse import urlsplit, urlunsplit
-    import websockets
-    from app.core.config import get_settings
-
-    ai_url = get_settings().ai_service_url
-    if not ai_url:
-        await websocket.close(code=1013, reason="Live view is unavailable")
-        return
-    parsed = urlsplit(ai_url.rstrip("/"))
-    upstream_url = urlunsplit(("wss" if parsed.scheme == "https" else "ws", parsed.netloc,
-                               "/v1/live/" + runid, "", ""))
-    headers = {"Authorization": "Bearer " + (get_settings().ai_service_token or "")}
-    if affinity_cookie:
-        headers["Cookie"] = affinity_cookie
-    try:
-        await websocket.accept()
-        async with websockets.connect(upstream_url, additional_headers=headers, max_size=8 * 1024 * 1024,
-                                      open_timeout=10, ping_interval=20, ping_timeout=20, proxy=None) as upstream:
-            async for message in upstream:
-                await websocket.send_text(message)
-    except Exception:
-        try:
-            await websocket.close(code=1013, reason="Live view connection was interrupted")
-        except Exception:
-            pass
-    finally:
-        try:
-            await websocket.close()
-        except Exception:
-            pass
+    await live_view.relay(websocket, pid, eid, runid)
 
 
 @app.get(
