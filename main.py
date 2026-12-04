@@ -543,8 +543,15 @@ async def live_run_view(websocket: WebSocket, pid: str, eid: str, runid: str):
     if websocket.headers.get("origin") not in websocket.app.state.auth_settings.trusted_origins:
         await websocket.close(code=4403, reason="Origin not allowed")
         return
+    # Session verification is written against Request, which asserts an "http"
+    # scope. Present the handshake as the GET it already was rather than
+    # duplicating the Supabase check for websockets.
+    scope = dict(websocket.scope)
+    scope["type"] = "http"
+    scope["method"] = "GET"
+    scope["scheme"] = "https" if websocket.scope.get("scheme") == "wss" else "http"
     try:
-        identity = await current_auth_user(StarletteRequest(websocket.scope))
+        identity = await current_auth_user(StarletteRequest(scope))
         user = AuthenticatedUser(user_id=str(identity.id), email=identity.email or "")
     except Exception:
         await websocket.close(code=4401, reason="Authentication required")

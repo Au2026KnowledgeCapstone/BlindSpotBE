@@ -61,23 +61,15 @@ def dispatch_once(sessions=SessionLocal, transport=None):
     with sessions.begin() as db:
         run = db.scalar(select(AnalysisRun).where(AnalysisRun.id == run_id).with_for_update())
         row = db.scalar(select(Dispatch).where(Dispatch.id == identifier).with_for_update())
-        if row.lease_token == token:
-            row.status, row.last_error = status, error
-            if affinity_cookie and settings.dispatch_encryption_key:
-                row.live_affinity_cookie = Fernet(settings.dispatch_encryption_key.encode()).encrypt(
-                    affinity_cookie.encode()
-                ).decode()
-            row.lease_until = row.lease_token = None
-            row.next_attempt_at = now() + timedelta(seconds=min(300, 2 ** min(row.attempts, 9)))
-            if status == "failed" and run.status == "queued":
-                run.status, run.completed_at, run.error = "failed", now(), "AI service rejected job dispatch."
-                db.add(Notification(id=uuid4(), user_id=run.requested_by, project_id=run.project_id,
-                    message=f"Run #{run.run_number} failed during dispatch.", created_at=now()))
         if row.lease_token != token:
             # Another worker's lease won; this delivery's outcome is discarded.
             logger.warning("Dispatch lease lost before recording", extra={**context, "dispatch_status": status})
             return True
         row.status, row.last_error = status, error
+        if affinity_cookie and settings.dispatch_encryption_key:
+            row.live_affinity_cookie = Fernet(settings.dispatch_encryption_key.encode()).encrypt(
+                affinity_cookie.encode()
+            ).decode()
         row.lease_until = row.lease_token = None
         row.next_attempt_at = now() + timedelta(seconds=min(300, 2 ** min(row.attempts, 9)))
         if status == "failed" and run.status == "queued":

@@ -1,13 +1,13 @@
 """Keep the AI worker's Cloud Run affinity cookie for live browser relay.
 
 Revision ID: 9f2aliveview
-Revises: 170ccf749171
+Revises: e81ddiscovery
 """
 from alembic import op
 import sqlalchemy as sa
 
 revision = "9f2aliveview"
-down_revision = "170ccf749171"
+down_revision = "e81ddiscovery"
 branch_labels = None
 depends_on = None
 
