@@ -15,6 +15,8 @@ class Dispatch(Identity, Timestamp, Base):
     job_id: Mapped[str] = mapped_column(Text, unique=True)
     # Encrypted immutable envelope includes callback token and credential snapshot.
     encrypted_envelope: Mapped[str] = mapped_column(Text)
+    # Cloud Run affinity cookie, Fernet encrypted with the dispatch key.
+    live_affinity_cookie: Mapped[str | None] = mapped_column(Text)
     submission_key: Mapped[str | None] = mapped_column(Text, unique=True)
     request_fingerprint: Mapped[str | None] = mapped_column(Text)
     token_hash: Mapped[str] = mapped_column(Text)

@@ -5,6 +5,7 @@ import time
 from datetime import timedelta
 from uuid import uuid4
 import httpx
+from cryptography.fernet import Fernet
 from sqlalchemy import select
 from app.core.config import get_settings
 from app.core.db import SessionLocal
@@ -27,9 +28,12 @@ def dispatch_once(sessions=SessionLocal, transport=None):
     status, error = "pending", None
     try:
         envelope = json.loads(cipher().decrypt(encrypted.encode()))
+        affinity_cookie = None
         with httpx.Client(timeout=settings.dispatch_timeout_seconds, transport=transport, follow_redirects=False, trust_env=False) as client:
             response = client.post(settings.ai_service_url.rstrip('/') + '/v1/jobs', json=envelope,
                                    headers={"Authorization": f"Bearer {settings.ai_service_token}"})
+            if response.cookies:
+                affinity_cookie = "; ".join(f"{name}={value}" for name, value in response.cookies.items())
         if response.status_code == 202:
             accepted = response.json()
             if accepted.get("job_id") == envelope["job_id"] and accepted.get("run_id") == envelope["run_id"]:
@@ -47,6 +51,10 @@ def dispatch_once(sessions=SessionLocal, transport=None):
         row = db.scalar(select(Dispatch).where(Dispatch.id == identifier).with_for_update())
         if row.lease_token == token:
             row.status, row.last_error = status, error
+            if affinity_cookie and settings.dispatch_encryption_key:
+                row.live_affinity_cookie = Fernet(settings.dispatch_encryption_key.encode()).encrypt(
+                    affinity_cookie.encode()
+                ).decode()
             row.lease_until = row.lease_token = None
             row.next_attempt_at = now() + timedelta(seconds=min(300, 2 ** min(row.attempts, 9)))
             if status == "failed" and run.status == "queued":
