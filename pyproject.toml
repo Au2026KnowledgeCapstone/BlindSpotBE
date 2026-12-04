@@ -7,6 +7,10 @@ dependencies = [
   "sqlalchemy>=2,<3", "psycopg2-binary", "alembic",
   "pydantic>=2.13,<3", "python-dotenv", "httpx", "cryptography",
   "sentry-sdk>=2.75,<3", "python-multipart>=0.0.9", "email-validator>=2,<3",
+  # FastAPI's native telemetry calls _logs.get_logger() with the 1.45 signature
+  # but only declares >=1.44, so a fresh resolve can pick a 1.44.x that raises
+  # TypeError on every request. Floor it at the version we actually run.
+  "opentelemetry-api>=1.45.2,<2",
   "google-cloud-storage>=3.17,<4",
   # Live view relay. Pinned to the line the relay was verified against: the
   # asyncio client's additional_headers/proxy keywords are not in every 14.x.
