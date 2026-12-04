@@ -19,6 +19,8 @@ ALLOWED = {".txt", ".md", ".markdown", ".pdf", ".docx"}
 
 def get_import(db, context, iid):
     row = scoped(db, Import, context.project_id, iid)
+    if row.status == "failed":
+        raise ServiceError("import_failed", "This import did not complete; upload the same documents again to retry it.", 409)
     if row.status != "completed":
         raise ServiceError("import_pending", "This import has not completed; retry the same upload with its Idempotency-Key.", 409)
     documents = db.scalars(select(ImportDocument).where(ImportDocument.import_id == row.id).order_by(ImportDocument.role)).all()
@@ -85,7 +87,18 @@ async def create_import(db, context, request, brd, srs=None, design_spec=None):
     payload = {"request_id": str(import_id), "documents": [{k: f[k] for k in ("id", "role", "filename", "content_type")} |
         {"content_base64": base64.b64encode(f["content"]).decode()} for f in files]}
     db.rollback()
-    result = await capability_client.call(request, "/v1/imports", payload, ExtractionResponse)
+    try:
+        result = await capability_client.call(request, "/v1/imports", payload, ExtractionResponse)
+    except Exception:
+        # Without a terminal status the row stays "pending" for ever, so every later read
+        # answers 409 import_pending and the upload can never be resolved. Record the
+        # failure so the import is retryable, then re-raise the original error unchanged.
+        db.rollback()
+        failed = db.get(Import, import_id)
+        if failed is not None and failed.status == "pending":
+            failed.status = "failed"
+            db.commit()
+        raise
     # Membership may have changed while extraction was running.
     from app.core.deps import _resolve
     _resolve(db, context.project_id, context.user)

@@ -117,8 +117,13 @@ def test_failed_extraction_retains_originals_without_fake_requirements(owned, mo
     response = s.client.post(f'/projects/{s.context.project_id}/imports', files=files(), headers={'Idempotency-Key': 'retryable'})
     assert response.status_code == 503
     assert s.db.scalar(select(func.count()).select_from(Requirement)) == count
-    assert s.db.scalar(select(Import)).status == 'pending'
+    # Terminal, not "pending": a pending row answered 409 import_pending for ever, so the
+    # upload could never be resolved or retried.
+    row = s.db.scalar(select(Import))
+    assert row.status == 'failed'
     assert len(s.db.scalars(select(ImportDocument)).all()) == 2
+    reported = s.client.get(f'/projects/{s.context.project_id}/imports/{row.id}')
+    assert reported.status_code == 409 and reported.json()['error']['code'] == 'import_failed'
 
 
 def test_import_and_document_ownership_chain(owned):
