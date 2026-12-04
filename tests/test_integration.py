@@ -11,7 +11,7 @@ import httpx
 import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, select, func
+from sqlalchemy import create_engine, select, func, event as sa_event
 from sqlalchemy.orm import sessionmaker
 
 import main
@@ -260,6 +260,23 @@ def test_criteria_reconciliation_resets_approval_and_rejects_foreign_ids(setup):
         resources.update_requirement(s.db, s.context, s.rid, RequirementUpdate(acceptance_criteria=[{"id": str(uuid4()), "text": "Foreign"}]))
 
 
+def test_requirement_page_loads_related_rows_in_batches(setup):
+    s = setup
+    second = resources.create_requirement(s.db, s.context, RequirementCreate(
+        title="Search", acceptance_criteria=[{"text": "Search is visible"}]))
+    statements = []
+    def count_query(connection, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+    sa_event.listen(s.db.bind, "before_cursor_execute", count_query)
+    try:
+        page = resources.list_requirements(s.db, s.context, Pagination(None, 50))
+    finally:
+        sa_event.remove(s.db.bind, "before_cursor_execute", count_query)
+    assert {item["id"] for item in page["items"]} == {s.rid, second["id"]}
+    assert next(item for item in page["items"] if item["id"] == second["id"])["acceptance_criteria"][0]["text"] == "Search is visible"
+    assert len(statements) == 3  # requirements, criteria, and latest results
+
+
 def test_product_submission_idempotency_and_newest_first_pagination(setup):
     s = setup
     path = f"/projects/{s.context.project_id}/environments/{s.eid}/runs"
@@ -414,6 +431,11 @@ def test_dashboard_counts_latest_result_per_requirement_and_worst_result_per_run
         "requirements_tested": 3, "requirements_passed": 1, "requirements_failed": 1,
         "requirements_inconclusive": 1, "requirements_untested": 1,
     }
+    page = resources.list_requirements(s.db, s.context, Pagination(None, 50))
+    by_id = {item["id"]: item for item in page["items"]}
+    assert by_id[s.rid]["latest_result"]["verdict"] == "pass"
+    assert by_id[second]["latest_result"]["verdict"] == "fail"
+    assert by_id[third]["latest_result"]["verdict"] == "inconclusive"
     # Run 1 holds a fail so it fails outright; run 3 is inconclusive.
     assert counts["runs"] == {"total_runs": 3, "runs_passed": 1, "runs_failed": 1, "runs_inconclusive": 1}
 
