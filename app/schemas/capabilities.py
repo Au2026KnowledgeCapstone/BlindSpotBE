@@ -5,6 +5,11 @@ from app.schemas.requirements import Category, Priority
 
 Text = Annotated[str, Field(min_length=1, max_length=2000)]
 
+# Wire contract with aiservice (app/operations/schemas.py): change both or neither.
+# A real PRD+SRS pair documents several hundred numbered requirements; this cap exists
+# to bound payload size, not to select a subset, so it must sit above realistic corpora.
+MAX_REQUIREMENTS = 1000
+
 
 class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
@@ -38,7 +43,7 @@ class ExtractedRequirement(Strict):
 
 class ExtractionResponse(Strict):
     request_id: str
-    requirements: list[ExtractedRequirement] = Field(max_length=50)
+    requirements: list[ExtractedRequirement] = Field(max_length=MAX_REQUIREMENTS)
     warnings: list[str] = Field(default_factory=list, max_length=100)
 
 

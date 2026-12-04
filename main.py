@@ -11,6 +11,7 @@ from sqlalchemy import select, text
 from starlette.requests import Request as StarletteRequest
 
 from app.core.auth import (
+    VerifiedRecovery,
     csrf_guard,
     current_auth_user,
     email_destination,
@@ -25,15 +26,19 @@ from app.core.db import SessionLocal
 from app.core.errors import ServiceError, register_exception_handlers, validation_error_handler
 from app.core.observability import RequestIdMiddleware, configure_logging
 from app.models.integration import Dispatch
+from app.core.telemetry import configure_telemetry
+from app.core.config import get_settings
 from app.core.supabase_auth import supabase_request
 from app.schemas.auth import (
     AuthResult,
     Credentials,
+    EmailRequest,
     EmptyRequest,
     Message,
     PasswordUpdate,
     ResetRequest,
     SignupCredentials,
+    SignupResult,
     User,
 )
 from app.schemas.common import Acknowledged, ErrorResponse, Page
@@ -68,11 +73,16 @@ from app.services.auth import (
     logout_session,
     refresh_session,
     request_password_reset,
+    resend_confirmation,
     signup_session,
     update_password,
 )
 
 configure_logging("api")
+# Importing this module is what enables telemetry, and the test suite imports
+# it, so configure_telemetry() deliberately no-ops under pytest even when a DSN
+# is configured — CI must not ship test traffic to the real Sentry project.
+configure_telemetry(get_settings())
 
 DESCRIPTION = """
 Requirements-driven product validation. A product manager imports requirements
@@ -99,7 +109,7 @@ TAGS = [
 
 app = FastAPI(
     title="BlindSpot Backend",
-    version="0.1.0",
+    version="0.2.0",
     description=DESCRIPTION,
     openapi_tags=TAGS,
     responses={
@@ -145,9 +155,14 @@ def liveness(db: Db) -> dict:
 # ---------------------------------------------------------------------------
 
 
-@app.post("/auth/signup", response_model=AuthResult, tags=["Auth"], dependencies=[Depends(csrf_guard)])
-async def signup(credentials: SignupCredentials, request: Request, response: Response) -> AuthResult:
+@app.post("/auth/signup", response_model=SignupResult, tags=["Auth"], dependencies=[Depends(csrf_guard)])
+async def signup(credentials: SignupCredentials, request: Request, response: Response) -> SignupResult:
     return await signup_session(request, response, credentials)
+
+
+@app.post("/auth/confirmation/resend", response_model=Message, tags=["Auth"], dependencies=[Depends(csrf_guard)])
+async def confirmation_resend(payload: EmailRequest, request: Request, response: Response) -> Message:
+    return await resend_confirmation(request, response, payload)
 
 
 @app.post("/auth/login", response_model=AuthResult, tags=["Auth"], dependencies=[Depends(csrf_guard)])
@@ -184,13 +199,17 @@ async def logout(payload: EmptyRequest, request: Request, response: Response) ->
 async def pkce_callback(purpose: Literal["signup", "recovery"], transaction_id: str, request: Request):
     destination = email_destination(request, "email" if purpose == "signup" else "recovery")
     response = RedirectResponse(destination, status_code=303)
-    await complete_pkce_callback(request, response, purpose, transaction_id)
+    outcome = await complete_pkce_callback(request, response, purpose, transaction_id)
+    if purpose == "signup":
+        response.headers["location"] = f"{destination}?confirmation={outcome}"
+    elif outcome != "confirmed":
+        response.headers["location"] = f"{destination}?recovery={outcome}"
     return response
 
 
 @app.get("/auth/recovery", response_model=User, tags=["Auth"])
-async def recovery_status(user: User = Depends(recovery_user)) -> User:
-    return user
+async def recovery_status(recovery: VerifiedRecovery = Depends(recovery_user)) -> User:
+    return recovery.user
 
 
 @app.post(
@@ -202,9 +221,9 @@ async def password_reset_request(payload: ResetRequest, request: Request, respon
 
 @app.post("/auth/password/update", response_model=Message, tags=["Auth"], dependencies=[Depends(csrf_guard)])
 async def password_update(
-    payload: PasswordUpdate, request: Request, response: Response, user: User = Depends(recovery_user)
+    payload: PasswordUpdate, request: Request, response: Response, recovery: VerifiedRecovery = Depends(recovery_user)
 ) -> Message:
-    return Message(message=await update_password(request, response, payload))
+    return Message(message=await update_password(request, response, payload, recovery))
 
 
 # Identity and project routes are implemented in app/services/workspace_routes.py.
