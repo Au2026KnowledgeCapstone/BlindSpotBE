@@ -28,13 +28,16 @@ Example for the supplied isolated Quorum fixture:
 
 ```bash
 mkdir -p .tools
-export BLINDSPOT_TEST_PGHOST=/home/nala/quoroum-backend/data/ops/mohagany-test-postgres/socket
+export BLINDSPOT_TEST_PGHOST="$TEST_PG_ROOT/socket"   # your disposable instance's socket
 export BLINDSPOT_TEST_PGPORT=55432
-export BLINDSPOT_TEST_PGUSER=nala
-export POSTGREST_BIN=/home/nala/quoroum-backend/data/ops/mohagany-reviewed-capstone/postgrest
+export BLINDSPOT_TEST_PGUSER="$USER"
+export POSTGREST_BIN="$TEST_POSTGREST_BIN"            # omit to download a checked binary
 unset SUPABASE_DATABASE_URL DATABASE_URL
 .venv/bin/python -m pytest -q tests/infrastructure
 ```
+
+Test-fixture values only — port `55432` belongs to the disposable instance and
+does not exist outside these tests. Do not copy it into a service `.env`.
 
 Each test run creates a random disposable database, closes fixture connections before dropping it, and force-cleans it on fixture setup failures. PostgREST v16.5 is downloaded from its official release and its published SHA256 is checked before use; override `POSTGREST_BIN` to use an existing binary.
 
