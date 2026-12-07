@@ -31,11 +31,15 @@ Run the full test suite against the isolated local PostgreSQL/PostgREST
 fixtures (the integration tests create and drop disposable databases):
 
 ```bash
-export POSTGRES_TEST_ROOT=/home/nala/quoroum-backend/data/ops/mohagany-test-postgres
-export POSTGREST_BIN=/home/nala/quoroum-backend/data/ops/mohagany-reviewed-capstone/postgrest
-export DATABASE_URL='postgresql+psycopg://nala@/postgres?host=/home/nala/quoroum-backend/data/ops/mohagany-test-postgres/socket&port=55432'
+export POSTGRES_TEST_ROOT="$TEST_PG_ROOT"            # your disposable PostgreSQL data root
+export POSTGREST_BIN="$TEST_POSTGREST_BIN"           # your postgrest binary
+export DATABASE_URL="postgresql+psycopg://$USER@/postgres?host=$TEST_PG_ROOT/socket&port=55432"
 .venv/bin/python -m pytest -q
 ```
+
+These three are **test-fixture values only**. Port `55432` is the disposable
+test instance; never copy this `DATABASE_URL` into a service `.env`, where it
+will point at a database that does not exist.
 
 The local PostgreSQL instance must be running with the test-only bootstrap
 support installed; PostgREST must be available at `POSTGREST_BIN`. The database
@@ -64,6 +68,113 @@ BlindSpotBE/
 
 Copy `.env.example` to `.env` and fill in values for local development. Never
 commit `.env` or any real secrets.
+
+### Two traps that cost an afternoon each
+
+**`DATABASE_URL` must point at the same Supabase project `SUPABASE_URL` serves.**
+BE is split across two access paths: the `public` schema is read through
+PostgREST at `SUPABASE_URL`, while the `blindspot` schema and every project
+membership check go through `DATABASE_URL` with SQLAlchemy. Point
+`DATABASE_URL` at a local Postgres and the two disagree — login and the project
+list work, because they are PostgREST reads, while requirements, runs, results
+and the dashboard all return `404 Project not found`, because
+`app/core/deps.py` cannot find the project in the local database. It looks like
+a missing table; it is two databases.
+
+**Supabase's direct host is IPv6-only.** `db.<ref>.supabase.co:5432` has no A
+record, so on an IPv4-only machine it fails with `Network is unreachable`. Use
+the **session-mode pooler on port 5432**:
+
+```
+postgresql+psycopg2://<role>.<project-ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres
+```
+
+Session mode — not transaction mode on 6543 — because Alembic and run numbering
+take session-scoped advisory locks. Verify with
+`select pg_try_advisory_lock(1)` before trusting a new URL.
+
+**`AI_CALLBACK_BASE_URL` must end in `/internal/v1`.** aiservice appends
+`/runs/{id}/{callback-kind}`, and nothing validates the prefix, so a value
+missing the suffix fails *silently*: the run dispatches, the browser executes,
+and every callback 404s. The run sits at `running` forever with no results and
+no error.
+
+## Fully local development
+
+The alternative to the two traps above: run Supabase itself locally, so
+authentication, the `public` schema and the `blindspot` schema are all on one
+machine and nothing touches shared data. Needs Docker and the
+[Supabase CLI](https://github.com/supabase/cli/releases).
+
+```bash
+supabase start                 # first run pulls ~13 images
+supabase db reset              # applies roles.sql, migrations/, then seed.sql
+.venv/bin/alembic upgrade head # builds the blindspot schema
+```
+
+`supabase/roles.sql` and `supabase/seed.sql` exist because the hosted project
+was provisioned by hand and the committed migrations assume that provisioning:
+
+- **`roles.sql`** creates `blindspot_be`. Without it `supabase db reset` fails on
+  `20261113195308_allow_blindspot_be_project_access.sql` with
+  `role "blindspot_be" does not exist`. It runs *before* migrations, which is
+  why the role cannot simply be created by hand — `db reset` reseeds cluster
+  globals from this file and drops anything else.
+- **`seed.sql`** grants that role its table privileges and creates the
+  `blindspot` schema. Migrations create *policies* for `blindspot_be` but never
+  *grants*, and policies filter rows rather than conferring access. `REFERENCES`
+  is required too: `blindspot` tables carry composite foreign keys to
+  `public.projects`, so Alembic fails with `permission denied for table
+  projects` without it.
+
+Neither file assigns schema or database ownership to these roles — the local
+stack's `postgres` is not a superuser and is not a member of them, so
+`AUTHORIZATION` fails with `must be able to SET ROLE`. Grants are equivalent
+here, and RLS parity is preserved: `blindspot_be` does not own the `public`
+tables, so the migrations' policies still govern it exactly as on hosted.
+
+### Local credentials
+
+All fixed, local-only values. The Supabase keys below are the CLI's published
+demo keys — identical on every machine, not secrets. **Nothing here grants
+access to the hosted project.**
+
+| What | Value |
+| --- | --- |
+| Supabase API | `http://localhost:54321` (use `localhost`, not `127.0.0.1` — `AuthSettings` only allows HTTP for `localhost`) |
+| Supabase Studio / Mailpit | `http://localhost:54323` / `http://localhost:54324` |
+| Postgres (superuser) | `postgresql://postgres:postgres@127.0.0.1:54322/postgres` |
+| `SUPABASE_PUBLISHABLE_KEY` | `sb_publishable_ACJWlzQHlZjBrEguHvfOxg_3BJgxAaH` |
+| `DATABASE_URL` | `postgresql+psycopg2://blindspot_be:blindspot_be_local@127.0.0.1:54322/postgres` |
+| aiservice `DATABASE_URL` | `postgresql+psycopg2://aiservice:aiservice@127.0.0.1:54322/aiservice` |
+| Login user | `stevierajesh@gmail.com` / `localdev123` |
+
+Create the login user once — the local stack starts with no users, and signup
+through the UI would need the mail flow:
+
+```bash
+curl -X POST http://127.0.0.1:54321/auth/v1/admin/users \
+  -H "apikey: $(supabase status -o json | python3 -c 'import json,sys;print(json.load(sys.stdin)["SERVICE_ROLE_KEY"])')" \
+  -H "Authorization: Bearer $(supabase status -o json | python3 -c 'import json,sys;print(json.load(sys.stdin)["SERVICE_ROLE_KEY"])')" \
+  -H "Content-Type: application/json" \
+  -d '{"email":"stevierajesh@gmail.com","password":"localdev123","email_confirm":true}'
+```
+
+aiservice gets its **own database** on the same cluster rather than a schema in
+the product database, so a reset or a bad migration there cannot touch product
+data. `supabase db reset` only recreates `postgres`, so the `aiservice` database
+survives it — but the *role* does not, which is why it is in `roles.sql`.
+
+```bash
+psql postgresql://postgres:postgres@127.0.0.1:54322/postgres -c "CREATE DATABASE aiservice"
+psql postgresql://postgres:postgres@127.0.0.1:54322/aiservice \
+  -c "GRANT ALL ON DATABASE aiservice TO aiservice" -c "GRANT ALL ON SCHEMA public TO aiservice"
+cd ../aiservice && make migrate
+```
+
+Verified on 2026-12-06: login, `/auth/me`, `POST /projects`, and the
+project-scoped `dashboard`, `environments`, `requirements` and `workspace`
+routes all succeed against this setup.
 
 ## Object storage
 

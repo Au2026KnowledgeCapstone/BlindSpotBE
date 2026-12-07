@@ -61,8 +61,15 @@ class AuthSettings:
             raise ValueError("AUTH_REFRESH_COOKIE_MAX_AGE must be between 60 seconds and 365 days")
         if self.supabase_url:
             parsed = urlsplit(self.supabase_url)
+            # Same rule origin() applies above: HTTP only for localhost
+            # development. The Supabase CLI's local stack serves plain HTTP,
+            # so without this a fully local setup cannot start at all.
+            insecure = parsed.scheme != "https" and not (
+                self.development and parsed.hostname == "localhost"
+            )
             if (
-                parsed.scheme != "https"
+                parsed.scheme not in {"http", "https"}
+                or insecure
                 or not parsed.hostname
                 or parsed.username
                 or parsed.password
@@ -70,7 +77,9 @@ class AuthSettings:
                 or parsed.fragment
                 or parsed.path not in {"", "/"}
             ):
-                raise ValueError("SUPABASE_URL must be an HTTPS project URL")
+                raise ValueError(
+                    "SUPABASE_URL must be an HTTPS project URL, or http://localhost for local development"
+                )
 
     @property
     def secure(self):
