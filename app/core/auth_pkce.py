@@ -176,6 +176,9 @@ class CallbackAccessFilter(logging.Filter):
             if unquote(str(args[2])).startswith("/auth/callback/"):
                 args[2] = "/auth/callback/[redacted]"
                 record.args = tuple(args)
+            elif unquote(str(args[2])).startswith("/integrations/jira/callback"):
+                args[2] = "/integrations/jira/callback"
+                record.args = tuple(args)
         return True
 
 
@@ -207,4 +210,19 @@ class CallbackRedactionMiddleware:
                 code = None
             scope.setdefault("state", {})["pkce_code"] = code
             scope["state"]["pkce_expired"] = expired
+        elif scope["type"] == "http" and scope.get("path") == "/integrations/jira/callback":
+            raw = scope.get("query_string", b"")
+            scope["query_string"] = b""
+            state, code = None, None
+            try:
+                values = parse_qs(raw.decode(), max_num_fields=12, keep_blank_values=True)
+                states, codes = values.get("state", []), values.get("code", [])
+                if len(states) == 1 and re.fullmatch(r"[A-Za-z0-9_-]{43}", states[0]):
+                    state = states[0]
+                if len(codes) == 1 and 0 < len(codes[0]) <= 2048 and "error" not in values:
+                    code = codes[0]
+            except (ValueError, UnicodeDecodeError):
+                pass
+            scope.setdefault("state", {})["jira_state"] = state
+            scope["state"]["jira_code"] = code
         await self.app(scope, receive, send)

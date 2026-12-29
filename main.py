@@ -4,7 +4,7 @@ Public product routes are declared in this file and app/services/.
 """
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, File, Query, Request, Response, UploadFile, WebSocket
+from fastapi import Depends, FastAPI, File, Form, Query, Request, Response, UploadFile, WebSocket
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse, Response as RawResponse
 from sqlalchemy import text
@@ -56,12 +56,13 @@ from app.schemas.internal import AIUsageReport, CostFinalization, ExecutionEvent
 from app.schemas.requirements import (
     ApprovalRequest,
     ImportResult,
+    JiraAuthorization, JiraImportRequest, JiraImportResult,
     Requirement,
     RequirementCreate,
     RequirementUpdate,
 )
 from app.schemas.runs import Result, Run, RunCreate, RunUsage, RunTraceLogs
-from app.services import resources, analysis, callbacks, dashboard, events, imports, private_storage, verification, discovery, live_view
+from app.services import resources, analysis, callbacks, dashboard, events, imports, private_storage, verification, discovery, live_view, jira
 from app.services.workspace_routes import router as workspace_router
 from app.services.auth import (
     complete_pkce_callback,
@@ -330,6 +331,40 @@ async def create_import(
     design_spec: Annotated[UploadFile | None, File(description="Optional design specification.")] = None,
 ) -> ImportResult:
     return await imports.create_import(db, context, request, brd, srs, design_spec)
+
+
+@app.post(
+    "/projects/{pid}/imports/jira/authorize",
+    tags=["Imports"], summary="Authorize one read-only Jira Cloud import",
+    response_model=JiraAuthorization,
+)
+def jira_authorize(context: ProjectManage, request: Request, response: Response, body: JiraImportRequest):
+    return jira.start_oauth(context, request, response, body)
+
+
+@app.get(
+    jira.CALLBACK, tags=["Imports"], summary="Complete the browser-bound Jira import",
+    status_code=303, response_class=RedirectResponse,
+)
+async def jira_callback(db: Db, user: CurrentUser, request: Request):
+    return await jira.finish_oauth(db, user, request)
+
+
+@app.post(
+    "/projects/{pid}/imports/jira/csv", tags=["Imports"],
+    summary="Import Jira epics and stories from a CSV export",
+    status_code=201, response_model=JiraImportResult,
+)
+async def jira_csv(
+    context: ProjectManage, db: Db,
+    site: Annotated[str, Form(max_length=100)],
+    project_key: Annotated[str, Form(max_length=50)],
+    file: Annotated[UploadFile, File(description="UTF-8 Jira CSV export")],
+):
+    normalized_site = jira.normalize_site(site)
+    key = jira.validate_project_key(project_key)
+    issues, limited = jira.parse_csv(await file.read(jira.MAX_CSV_BYTES + 1), key)
+    return jira.save_drafts(db, context, normalized_site, issues, limited)
 
 
 @app.get(

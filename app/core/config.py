@@ -18,6 +18,8 @@ class Settings(BaseModel):
     sentry_trace_propagation_targets: list[str] = Field(default_factory=list)
     database_pooled_url: str | None = None
     ai_service_url: str | None = None
+    jira_oauth_client_id: str | None = None
+    jira_oauth_client_secret: str | None = Field(default=None, repr=False)
     environment_credential_encryption_key: str | None = Field(default=None, repr=False)
     ai_service_token: str | None = Field(default=None, repr=False)
     ai_callback_base_url: str | None = None
