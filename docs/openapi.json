@@ -3,7 +3,7 @@
   "info": {
     "title": "BlindSpot Backend",
     "description": "\nRequirements-driven product validation. A product manager imports requirements\nfrom their own documents, approves what the product is supposed to do, and\nBlindSpot runs those requirements against the real application in a browser.\n\nEvery verdict comes back with the evidence behind it, and anything a model\ninferred stays visibly separate from what was actually observed.\n",
-    "version": "0.1.0"
+    "version": "0.2.0"
   },
   "paths": {
     "/projects": {
@@ -2022,7 +2022,113 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AuthResult"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/SignupAuthenticated"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SignupConfirmationRequired"
+                    }
+                  ],
+                  "discriminator": {
+                    "propertyName": "authenticated",
+                    "mapping": {
+                      "true": "#/components/schemas/SignupAuthenticated",
+                      "false": "#/components/schemas/SignupConfirmationRequired"
+                    }
+                  },
+                  "title": "Response Signup Auth Signup Post"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not yours.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A required service is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/confirmation/resend": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Confirmation Resend",
+        "operationId": "confirmation_resend_auth_confirmation_resend_post",
+        "parameters": [
+          {
+            "name": "x-csrf-protection",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Required value: 1. Also send an allowed Origin and application/json.",
+              "title": "X-Csrf-Protection"
+            },
+            "description": "Required value: 1. Also send an allowed Origin and application/json."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
                 }
               }
             }
@@ -3453,6 +3559,278 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ImportResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not yours.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A required service is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{pid}/imports/jira/authorize": {
+      "post": {
+        "tags": [
+          "Imports"
+        ],
+        "summary": "Authorize one read-only Jira Cloud import",
+        "operationId": "jira_authorize_projects__pid__imports_jira_authorize_post",
+        "parameters": [
+          {
+            "name": "pid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Project id.",
+              "title": "Pid"
+            },
+            "description": "Project id."
+          },
+          {
+            "name": "x-csrf-protection",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Csrf-Protection"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JiraImportRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JiraAuthorization"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not yours.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A required service is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/integrations/jira/callback": {
+      "get": {
+        "tags": [
+          "Imports"
+        ],
+        "summary": "Complete the browser-bound Jira import",
+        "operationId": "jira_callback_integrations_jira_callback_get",
+        "parameters": [
+          {
+            "name": "x-csrf-protection",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Csrf-Protection"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Authentication required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not yours.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A required service is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{pid}/imports/jira/csv": {
+      "post": {
+        "tags": [
+          "Imports"
+        ],
+        "summary": "Import Jira epics and stories from a CSV export",
+        "operationId": "jira_csv_projects__pid__imports_jira_csv_post",
+        "parameters": [
+          {
+            "name": "pid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Project id.",
+              "title": "Pid"
+            },
+            "description": "Project id."
+          },
+          {
+            "name": "x-csrf-protection",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Csrf-Protection"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_jira_csv_projects__pid__imports_jira_csv_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JiraImportResult"
                 }
               }
             }
@@ -6324,6 +6702,7 @@
         "properties": {
           "brd": {
             "type": "string",
+            "format": "binary",
             "contentMediaType": "application/octet-stream",
             "title": "Brd",
             "description": "Product requirements document."
@@ -6332,6 +6711,7 @@
             "anyOf": [
               {
                 "type": "string",
+                "format": "binary",
                 "contentMediaType": "application/octet-stream"
               },
               {
@@ -6345,6 +6725,7 @@
             "anyOf": [
               {
                 "type": "string",
+                "format": "binary",
                 "contentMediaType": "application/octet-stream"
               },
               {
@@ -6360,6 +6741,34 @@
           "brd"
         ],
         "title": "Body_create_import_projects__pid__imports_post"
+      },
+      "Body_jira_csv_projects__pid__imports_jira_csv_post": {
+        "properties": {
+          "site": {
+            "type": "string",
+            "maxLength": 100,
+            "title": "Site"
+          },
+          "project_key": {
+            "type": "string",
+            "maxLength": 50,
+            "title": "Project Key"
+          },
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "description": "UTF-8 Jira CSV export"
+          }
+        },
+        "type": "object",
+        "required": [
+          "site",
+          "project_key",
+          "file"
+        ],
+        "title": "Body_jira_csv_projects__pid__imports_jira_csv_post"
       },
       "CostFinalization": {
         "properties": {
@@ -6802,6 +7211,21 @@
         },
         "type": "object",
         "title": "DiscoveryUsage"
+      },
+      "EmailRequest": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "title": "Email"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "email"
+        ],
+        "title": "EmailRequest"
       },
       "EmptyRequest": {
         "properties": {},
@@ -7340,6 +7764,80 @@
         ],
         "title": "InvitationCreate"
       },
+      "JiraAuthorization": {
+        "properties": {
+          "authorization_url": {
+            "type": "string",
+            "title": "Authorization Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "authorization_url"
+        ],
+        "title": "JiraAuthorization"
+      },
+      "JiraImportRequest": {
+        "properties": {
+          "site": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Site"
+          },
+          "project_key": {
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z0-9_]{0,49}$",
+            "title": "Project Key"
+          },
+          "acceptance_field": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^customfield_[0-9]{1,12}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acceptance Field"
+          }
+        },
+        "type": "object",
+        "required": [
+          "site",
+          "project_key"
+        ],
+        "title": "JiraImportRequest"
+      },
+      "JiraImportResult": {
+        "properties": {
+          "created": {
+            "type": "integer",
+            "title": "Created"
+          },
+          "skipped": {
+            "type": "integer",
+            "title": "Skipped"
+          },
+          "needs_clarification": {
+            "type": "integer",
+            "title": "Needs Clarification"
+          },
+          "limited": {
+            "type": "boolean",
+            "title": "Limited",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "created",
+          "skipped",
+          "needs_clarification"
+        ],
+        "title": "JiraImportResult"
+      },
       "LatestResult": {
         "properties": {
           "run_id": {
@@ -7691,6 +8189,11 @@
       },
       "PasswordUpdate": {
         "properties": {
+          "user_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "User Id"
+          },
           "password": {
             "type": "string",
             "maxLength": 4096,
@@ -7703,6 +8206,7 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
+          "user_id",
           "password"
         ],
         "title": "PasswordUpdate"
@@ -7999,7 +8503,8 @@
             "type": "string",
             "enum": [
               "manual",
-              "imported"
+              "imported",
+              "jira"
             ],
             "title": "Kind",
             "default": "manual"
@@ -8071,6 +8576,65 @@
             "type": "array",
             "title": "Warnings",
             "default": []
+          },
+          "jira_site": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jira Site"
+          },
+          "jira_issue_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jira Issue Key"
+          },
+          "jira_issue_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jira Issue Id"
+          },
+          "jira_issue_type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "Epic",
+                  "Story"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jira Issue Type"
+          },
+          "jira_parent_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jira Parent Key"
           }
         },
         "type": "object",
@@ -8705,6 +9269,52 @@
           "created_at"
         ],
         "title": "ScanRequestOut"
+      },
+      "SignupAuthenticated": {
+        "properties": {
+          "user": {
+            "$ref": "#/components/schemas/User"
+          },
+          "authenticated": {
+            "type": "boolean",
+            "const": true,
+            "title": "Authenticated",
+            "default": true
+          },
+          "confirmation_required": {
+            "type": "boolean",
+            "const": false,
+            "title": "Confirmation Required",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "user"
+        ],
+        "title": "SignupAuthenticated"
+      },
+      "SignupConfirmationRequired": {
+        "properties": {
+          "user": {
+            "type": "null",
+            "title": "User"
+          },
+          "authenticated": {
+            "type": "boolean",
+            "const": false,
+            "title": "Authenticated",
+            "default": false
+          },
+          "confirmation_required": {
+            "type": "boolean",
+            "const": true,
+            "title": "Confirmation Required",
+            "default": true
+          }
+        },
+        "type": "object",
+        "title": "SignupConfirmationRequired"
       },
       "SignupCredentials": {
         "properties": {

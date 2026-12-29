@@ -20,13 +20,18 @@ class RequirementSource(BaseModel):
     """Provenance. For an imported requirement the excerpt is real source text
     the server selected — not model prose — so a reviewer can check it."""
 
-    kind: Literal["manual", "imported"] = "manual"
+    kind: Literal["manual", "imported", "jira"] = "manual"
     document_name: str | None = None
     document_role: Literal["brd", "srs", "design_spec"] | None = None
     excerpt: str | None = None
     char_start: int | None = None
     char_end: int | None = None
     warnings: list[str] = []
+    jira_site: str | None = None
+    jira_issue_key: str | None = None
+    jira_issue_id: str | None = None
+    jira_issue_type: Literal["Epic", "Story"] | None = None
+    jira_parent_key: str | None = None
 
 
 class LatestResult(BaseModel):
@@ -93,3 +98,20 @@ class ImportResult(BaseModel):
     documents: list[ImportDocument]
     requirements: list[Requirement]
     warnings: list[str] = []
+
+
+class JiraImportRequest(BaseModel):
+    site: str = Field(min_length=1, max_length=100)
+    project_key: str = Field(pattern=r"^[A-Za-z][A-Za-z0-9_]{0,49}$")
+    acceptance_field: str | None = Field(default=None, pattern=r"^customfield_[0-9]{1,12}$")
+
+
+class JiraAuthorization(BaseModel):
+    authorization_url: str
+
+
+class JiraImportResult(BaseModel):
+    created: int
+    skipped: int
+    needs_clarification: int
+    limited: bool = False
